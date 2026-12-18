@@ -1,0 +1,113 @@
+"""Collect system data.
+
+Each function here returns raw facts (mostly dicts or model objects).
+They are called by the UI loop; nothing is displayed here.
+"""
+
+from typing import Optional
+from .models import BatteryInfo, CpuInfo, DiskInfo, MemoryInfo, ProcessInfo, SystemSnapshot
+import psutil
+
+def collect_processes() -> list[ProcessInfo]:
+    """Return ProcessInfo for every process on the system.
+
+    Use psutil.process_iter() plus /proc/<pid>/cmdline, /proc/<pid>/cwd,
+    /proc/<pid>/fd (open files), /proc/<pid>/status. Record ppid, username,
+    cpu_percent (needs two samples), memory, threads, and children.
+    Stub: to be implemented.
+    """
+    processes = []
+
+      # Iterate over all PID entries that psutil can see
+    for proc in psutil.process_iter(attrs=[
+          'pid', 'ppid', 'name', 'username', 'status',
+          'cpu_percent', 'memory_info', 'num_threads'
+      ]):
+          try:
+              # Read each field; some may raise AccessDenied/NoSuchProcess
+              pid = proc.pid
+              ppid = proc.ppid()
+              name = proc.name()
+              username = proc.username()
+              status = proc.status()
+              exe = proc.exe()  # may raise
+              cmdline = proc.cmdline()  # may raise
+              cwd = proc.cwd()  # may raise
+              memory_rss = proc.memory_info().rss  # bytes
+              num_threads = proc.num_threads()
+              create_time = proc.create_time()
+
+              # Build the dataclass object
+              p = ProcessInfo(
+                  pid=pid, ppid=ppid, name=name, exe=exe,
+                  cmdline=cmdline, cwd=cwd, username=username,
+                  status=status, cpu_percent=0.0,  # first call gives 0.0
+                  memory_rss=memory_rss, memory_vms=0,  # vms needs extra work
+                  num_threads=num_threads, create_time=create_time,
+                  open_files=[], connections=[], children=[]
+              )
+              processes.append(p)
+
+          except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+              # Skip processes we can't read
+              continue
+
+      # ---- children mapping (do this after the first pass) ----
+      # Build a pid → children list map
+    pid_to_children = {p.pid: [] for p in processes}
+    for p in processes:
+          if p.ppid in pid_to_children:
+              pid_to_children[p.ppid].append(p.pid)
+      # Assign children to each ProcessInfo
+    for p in processes:
+          p.children = pid_to_children.get(p.pid, [])
+
+    return processes
+
+def collect_disks() -> list[DiskInfo]:
+    """Return one DiskInfo per partition.
+
+    Use psutil.disk_partitions() and psutil.disk_usage(), or parse /proc/mounts.
+    Stub: to be implemented.
+    """
+    raise NotImplementedError
+
+
+def collect_battery() -> Optional[BatteryInfo]:
+    """Return BatteryInfo from /sys/class/power_supply/<type>/.
+
+    Read capacity, status, health, design/current capacity, voltage.
+    Return None if no battery exists.
+    Stub: to be implemented.
+    """
+    raise NotImplementedError
+
+
+def collect_cpu() -> CpuInfo:
+    """Return aggregate CPU info: overall percent, per-core percents, load avg,
+    uptime. psutil.cpu_percent(interval=None, percpu=True) gives percents;
+    /proc/loadavg and /proc/uptime give load and uptime.
+    Stub: to be implemented.
+    """
+    raise NotImplementedError
+
+
+def collect_memory() -> MemoryInfo:
+    """Return MemoryInfo from psutil.virtual_memory() and swap stats.
+    Stub: to be implemented.
+    """
+    raise NotImplementedError
+
+
+def collect_system() -> dict:
+    """Other system facts: uptime, temperatures (/sys/class/thermal),
+    network counters (psutil.net_io_counters), service list (systemctl),
+    logged-in users.
+    Stub: to be implemented.
+    """
+    raise NotImplementedError
+
+
+def build_snapshot() -> SystemSnapshot:
+    """Call all collect_* functions and assemble a SystemSnapshot."""
+    raise NotImplementedError
