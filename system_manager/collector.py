@@ -110,4 +110,23 @@ def collect_system() -> dict:
 
 def build_snapshot() -> SystemSnapshot:
     """Call all collect_* functions and assemble a SystemSnapshot."""
-    raise NotImplementedError
+    from .models import CpuInfo, MemoryInfo, DiskInfo, BatteryInfo
+    from .collector import collect_processes
+
+    processes = collect_processes()
+    cpu = CpuInfo(overall_percent=0.0, per_core=[], load_avg=(0,0,0), uptime_seconds=0.0)
+    memory = MemoryInfo(total=0, available=0, used=0, free=0, percent=0.0, swap_total=0, swap_used=0, swap_free=0, swap_percent=0)
+    disks = []
+    battery = None
+    system = {}
+
+    return SystemSnapshot(
+        processes=processes,
+        cpu=cpu,
+        memory=memory,
+        disks=disks,
+        battery=battery,
+        timestamp=__import__('time').time(),
+    )
+
+

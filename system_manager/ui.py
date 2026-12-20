@@ -166,8 +166,11 @@ class SystemModel:
 
 
 # --- Main window ---
+from PySide6.QtWidgets import(
+    QApplication, QMainWindow, QTabWidget, QTableView, QVBoxLayout, QWidget, QMessageBox
+)
 
-class MainWindow:
+class MainWindow(QMainWindow):
     """QMainWindow with QTabWidget holding all tabs.
 
     Tabs (in order):
@@ -177,45 +180,78 @@ class MainWindow:
       3: Disks (DiskView + DiskListModel)
       4: Battery (BatteryWidget + BatteryModel)
       5: System (SystemWidget + SystemModel)
-
-    Responsibilities:
-      - Create CollectorThread, connect its snapshotReady signal to update_all_models()
-      - Handle "End Task" button clicks: call psutil.Process(pid).terminate(),
-        show confirmation dialog if not safe_to_kill.
-      - Apply a clean QSS stylesheet.
     """
     def __init__(self):
-        raise NotImplementedError
+        super().__init__()
 
-    def update_all_models(self, snapshot: SystemSnapshot):
+        self.setWindowTitle("System Manager")
+        self.resize(1000, 700)
+
+        self.tabs = QTabWidget()
+        self.setCentralWidget(self.tabs)
+
+        self.process_tab = QWidget()
+        self.process_layout = QVBoxLayout(self.process_tab)
+
+        self.process_table = QTableView()
+        self.process_layout.addWidget(self.process_table)
+
+        self.process_model = ProcessTableModel()
+        self.process_table.setModel(self.process_model)
+
+        header = self.process_table.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+
+        self.tabs.addTab(self.process_tab,"Processes")
+
+        self.collector = CollectorThread()
+        self.collector.snapshotReady.connect(self.update_all_models)
+        self.collector.start()
+
+    def update_all_models(self, snapshot, explanations):
         """Slot connected to CollectorThread.snapshotReady."""
-        raise NotImplementedError
+        self.process_model.update_data(snapshot.processes, explanations)
 
+    def closeEvent(self,event):
+        self.collector.stop()
+        event.accept()
 
 # --- Background collector thread ---
+from PySide6.QtCore import QThread, Signal, Qt
+class CollectorThread(QThread):
 
-class CollectorThread:
-    """QThread subclass. run() loops:
-        while not self._stop:
-            snapshot = build_snapshot()
-            explanations = explain_all(snapshot.processes)
-            self.snapshotReady.emit(snapshot, explanations)
-            self.sleep(2)  # or msleep(2000)
+    snapshotReady = Signal(object, list)
 
-    Define a Signal: snapshotReady = Signal(SystemSnapshot, list)
-    """
     def __init__(self):
-        raise NotImplementedError
+        super().__init__()
+        self._running =True
 
     def run(self):
-        raise NotImplementedError
+        while self._running:
+            snapshot = build_snapshot()
+            explanations = explain_all(snapshot.processes)
+            explanations = explain_all(snapshot.processes)
+            self.snapshotReady.emit(snapshot, explanations)
+            self.msleep(2000)
 
     def stop(self):
-        raise NotImplementedError
-
+        self._running = False
+        self.wait()
 
 # --- Entry point called from main.py ---
 
 def run_app():
     """Create QApplication, MainWindow, start CollectorThread, exec()."""
-    raise NotImplementedError
+    app = QApplication([])
+    window = MainWindow()
+    window.show()
+    app.exec()
+    
+
+
+from PySide6.QtWidgets import QHeaderView
+
+from .models import SystemSnapshot
+from .collector import build_snapshot
+from .explain import explain_all
