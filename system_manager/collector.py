@@ -70,7 +70,17 @@ def collect_disks() -> list[DiskInfo]:
     Use psutil.disk_partitions() and psutil.disk_usage(), or parse /proc/mounts.
     Stub: to be implemented.
     """
-    raise NotImplementedError
+    disks = []
+    for p in psutil.disk_partitions():
+        try:
+            du = psutil.disk_usage(p.mountpoint)
+            disks.append(DiskInfo(
+                device=p.device,mountpoint=p.mountpoint,fstype=p.fstype,total=du.total,
+                used=du.used,free=du.free,percent=du.percent
+            ))
+        except PermissionError:
+            continue
+    return disks
 
 
 def collect_battery() -> Optional[BatteryInfo]:
@@ -89,14 +99,32 @@ def collect_cpu() -> CpuInfo:
     /proc/loadavg and /proc/uptime give load and uptime.
     Stub: to be implemented.
     """
-    raise NotImplementedError
+    overall = psutil.cpu_percent(interval=None)
+    per_core = psutil.cpu_percent(interval=None, percpu=True)
 
+    with open("/proc/loadavg") as f:
+        load = tuple(float(x) for x in f.read().split()[:3])
+    with open("/proc/uptime") as f:
+        uptime, _ = map(float, f.read().split())
+    return CpuInfo(
+        overall_percent=overall,
+        per_core=per_core,
+        load_avg=load,
+        uptime_seconds=uptime
+    )
 
 def collect_memory() -> MemoryInfo:
     """Return MemoryInfo from psutil.virtual_memory() and swap stats.
     Stub: to be implemented.
     """
-    raise NotImplementedError
+    vm = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    return MemoryInfo(
+        total=vm.total, available=vm.available, used=vm.used, free=vm.free,
+        percent=vm.percent,
+        swap_total=swap.total,swap_used=swap.used,swap_free=swap.free,
+        swap_percent=swap.percent
+    )
 
 
 def collect_system() -> dict:
@@ -112,11 +140,12 @@ def build_snapshot() -> SystemSnapshot:
     """Call all collect_* functions and assemble a SystemSnapshot."""
     from .models import CpuInfo, MemoryInfo, DiskInfo, BatteryInfo
     from .collector import collect_processes
+    from time import time
 
     processes = collect_processes()
-    cpu = CpuInfo(overall_percent=0.0, per_core=[], load_avg=(0,0,0), uptime_seconds=0.0)
-    memory = MemoryInfo(total=0, available=0, used=0, free=0, percent=0.0, swap_total=0, swap_used=0, swap_free=0, swap_percent=0)
-    disks = []
+    cpu = collect_cpu()
+    memory = collect_memory()
+    disks = collect_disks()
     battery = None
     system = {}
 
@@ -126,7 +155,7 @@ def build_snapshot() -> SystemSnapshot:
         memory=memory,
         disks=disks,
         battery=battery,
-        timestamp=__import__('time').time(),
+        timestamp=time(),
     )
 
 
