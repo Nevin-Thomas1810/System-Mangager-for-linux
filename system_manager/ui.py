@@ -298,6 +298,7 @@ class MainWindow(QMainWindow):
         self.disk_tab = QWidget()
         self.disk_layout = QVBoxLayout(self.disk_tab)
         self.discroll = QScrollArea()
+        self.discroll.setWidgetResizable(True)
         self.disk_container = QWidget()
         self.disk_layout_v = QVBoxLayout(self.disk_container)
         self.discroll.setWidget(self.disk_container)
@@ -339,7 +340,7 @@ class MainWindow(QMainWindow):
         # ADD new disk widgets
         for d in disks:
             w = DiskContainerWidget(d)
-            w.update(d.percent, d.total / (1024**3), (d.free) / (1024**3))
+            w.update_data(d.percent, d.total / (1024**3), (d.free) / (1024**3))
             self.disk_container.layout().addWidget(w)
 
     def closeEvent(self,event):
@@ -439,7 +440,7 @@ class DiskContainerWidget(QWidget):
         layout.addWidget(self.mount_label)
         layout.addWidget(self.space_label)
 
-    def update(self, used_pct: float, total_gb: float, free_gb: float):
+    def update_data(self, used_pct: float, total_gb: float, free_gb: float):
         self.bar.setValue(int(used_pct))
         self.space_label.setText(f"Free: {free_gb:.1f} / {total_gb:.1f} GB")
 from PySide6.QtCore import QThread, Signal, Qt
