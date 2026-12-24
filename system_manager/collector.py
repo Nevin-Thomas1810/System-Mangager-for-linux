@@ -90,8 +90,90 @@ def collect_battery() -> Optional[BatteryInfo]:
     Return None if no battery exists.
     Stub: to be implemented.
     """
-    raise NotImplementedError
+    import os
+    import glob
 
+    battery_dirs = glob.glob("/sys/class/power_supply/BAT*")
+    if not battery_dirs:
+        return None
+
+    bat_dir = battery_dirs[0]
+    
+    capacity=None
+    status=None
+    health=None
+    design_capacity=None
+    current_capacity=None
+    voltage=None
+    charge_rate=None
+
+    try:
+        with open(os.path.join(bat_dir, "capacity")) as f:
+            capacity = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    try:
+        with open(os.path.join(bat_dir, "status")) as f:
+            status = f.read().strip()
+    except FileNotFoundError:
+        pass
+    health_file = glob.glob(os.path.join(bat_dir, "health"))
+    if health_file:
+        try:
+            with open(health_file[0]) as f:
+                health = f.read().strip()
+        except FileNotFoundError:
+            pass
+
+    try:
+        with open(os.path.join(bat_dir, "energy_full")) as f:
+            current_capacity = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    try:
+        with open(os.path.join(bat_dir, "energy_full_design")) as f:
+            design_capacity = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    try:
+        with open(os.path.join(bat_dir, "voltage_now")) as f:
+            voltage = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    try:
+        with open(os.path.join(bat_dir, "energy_now")) as f:
+            current_capacity = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    try:
+        with open(os.path.join(bat_dir, "charge_now")) as f:
+            charge_rate = int(f.read().strip())
+    except (FileNotFoundError, ValueError):
+        pass
+
+    # Use capacity file as primary; calculate only as fallback when capacity file is 0
+    if current_capacity is not None and design_capacity and design_capacity > 0:
+        calculated = int((current_capacity / design_capacity) * 100)
+        # Only use calculated value if file-based capacity wasn't available
+        if capacity == 0:
+            capacity = calculated
+
+    return BatteryInfo(
+        present=True,
+        capacity=capacity or 0,
+        status= status or "unknown",
+        health= health or "unknown",
+        design_capacity= design_capacity or 0,
+        current_capacity= current_capacity or 0,
+        voltage= voltage or 0,
+        charge_rate= charge_rate or 0
+    )
+        
 
 def collect_cpu() -> CpuInfo:
     """Return aggregate CPU info: overall percent, per-core percents, load avg,
@@ -139,15 +221,14 @@ def collect_system() -> dict:
 def build_snapshot() -> SystemSnapshot:
     """Call all collect_* functions and assemble a SystemSnapshot."""
     from .models import CpuInfo, MemoryInfo, DiskInfo, BatteryInfo
-    from .collector import collect_processes
+    from .collector import collect_processes, collect_battery
     from time import time
 
     processes = collect_processes()
     cpu = collect_cpu()
     memory = collect_memory()
     disks = collect_disks()
-    battery = None
-    system = {}
+    battery = collect_battery()
 
     return SystemSnapshot(
         processes=processes,

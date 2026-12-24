@@ -1,34 +1,3 @@
-"""GUI UI for System Manager using PySide6 (Qt for Python).
-
-A simplistic, modern desktop app with tabs:
-  - Processes: table with pid, name, cpu%, mem%, description, safety, [End Task]
-  - CPU: per-core usage bars + load average + history chart
-  - Memory: total/used/available bars + swap
-  - Disks: partition list with usage bars
-  - Battery: charge %, health, status, capacity bars
-  - System: uptime, temperatures, network, services
-
-Architecture (Qt model/view):
-  - Each tab is a QWidget with its own model (QAbstractTableModel / QAbstractListModel)
-  - A background QThread runs the collector loop (every ~2s) and emits a signal
-    with a SystemSnapshot; the main thread updates models via that signal.
-  - Kill action: UI emits a signal -> main thread calls psutil.Process(pid).terminate()
-    (or kill()) -> collector refreshes.
-
-Why PySide6 over PyQt6: same API, more permissive license (LGPL), and it's
-already in your .venv.
-
-Key classes you'll implement:
-  - MainWindow(QMainWindow): central QTabWidget, status bar, menu.
-  - ProcessTableModel(QAbstractTableModel): columns = PID, Name, CPU%, Mem%,
-    Description, Safe?, Action button (delegate).
-  - DiskListModel, BatteryModel, CpuModel, MemoryModel — simple list/table models.
-  - CollectorThread(QThread): run collect+explain in a loop, emit snapshotReady(SystemSnapshot).
-  - Main window connects snapshotReady -> update_all_models().
-
-Styling: use a clean QSS stylesheet (light/dark palette) — keep it minimal.
-"""
-
 from typing import Optional
 from .models import SystemSnapshot
 from PySide6.QtCore import QAbstractTableModel, Qt
@@ -38,7 +7,7 @@ from PySide6.QtCore import QAbstractTableModel, Qt
 class ProcessTableModel(QAbstractTableModel):
     """QAbstractTableModel for the process table.
 
-    Columns you need:
+    Columns:
       0: PID (int)
       1: Name (str)
       2: CPU % (float)
@@ -160,19 +129,61 @@ class DiskListModel(QAbstractTableModel):
                 return f"{(100-d.percent):.1f}%"
         return None
     
-class BatteryModel:
+class BatteryModel(QAbstractTableModel):
     """Simple data holder for battery widget: capacity %, status, health,
     design vs current capacity bars, voltage, charge rate.
     """
     def __init__(self):
-        raise NotImplementedError
+        super().__init__()
+        self._battery = None
 
     def update_data(self, battery: Optional[object]):
-        raise NotImplementedError
+        self.beginResetModel()
+        self._battery = battery
+        self.endResetModel()
 
+    def rowCount(self, parent = None):
+        return 1 if self._battery else 0
+
+    def columnCount(self, parent = None):
+        return 5
+
+    def headerData(self, section, orientation, role = Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            if section == 0:
+                return "Percentage"
+            elif section == 1:
+                return "Status"
+            elif section == 2:
+                return "Health"
+            elif  section == 3:
+                return "Capacity (MW)"
+            elif section == 4:
+                return "Design Capacity"
+        return None
+
+    def data(self, index, role = Qt.DisplayRole):
+        if role != Qt.DisplayRole or not index.isValid():
+            return None
+        row = index.row()
+        col = index.column()
+        if row == 0 and self._battery:
+            import models
+            b = models.BatteryInfo()
+            if col == 0:
+                return f"{b.capacity}%"
+            elif col == 1:
+                return b.status or "unknown"
+            elif col == 2:
+                return b.health or "unknown"
+            elif col == 3:
+                return f"{b.charge_rate / 1_000_000:.2f}" #MW
+            elif col == 4:
+                return f"{b.design_capacity / 1_000_000:.2f}" #MW (design)
+        return None
 
 class CpuModel(QAbstractTableModel):
-    """Per-core usage + load avg + optional history (last 60 samples for a sparkline)."""
+    """Per-core usage + load avg + optional history."""
     def __init__(self):
         super().__init__()
         self._overall = 0.0
@@ -257,7 +268,7 @@ from PySide6.QtWidgets import(
 class MainWindow(QMainWindow):
     """QMainWindow with QTabWidget holding all tabs.
 
-    Tabs (in order):
+    Tabs:
       0: Processes (ProcessTableView + ProcessTableModel)
       1: CPU (CpuWidget + CpuModel)
       2: Memory (MemoryWidget + MemoryModel)
@@ -305,6 +316,13 @@ class MainWindow(QMainWindow):
         self.disk_layout.addWidget(self.discroll)
         self.tabs.addTab(self.disk_tab, "Disks")
 
+        self.battery_tab = QWidget()
+        self.battery_layout = QVBoxLayout(self.battery_tab)
+        self.battery_widget = BatteryWidget()
+        self.battery_layout.addWidget(self.battery_widget)
+        self.battery_model = BatteryModel()
+        self.tabs.addTab(self.battery_tab, "Battery")
+
         self.tabs.addTab(self.process_tab,"Processes")
         
         header = self.process_table.horizontalHeader()
@@ -327,6 +345,11 @@ class MainWindow(QMainWindow):
 
         mem = snapshot.memory
         self.mem_widget.update_data(mem.percent, mem.swap_percent)
+
+        battery = snapshot.battery
+        self.battery_model.update_data(battery)
+        if hasattr(self, 'battery_widget'):
+            self.battery_widget.update_data(battery)
 
         disks = snapshot.disks
         print("DEBUG disks count:", len(disks))
@@ -443,6 +466,43 @@ class DiskContainerWidget(QWidget):
     def update_data(self, used_pct: float, total_gb: float, free_gb: float):
         self.bar.setValue(int(used_pct))
         self.space_label.setText(f"Free: {free_gb:.1f} / {total_gb:.1f} GB")
+
+class BatteryWidget(QWidget):
+    def __init__(self, parent = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+
+        self.percent_label = QLabel("Battery: 0%")
+        layout.addWidget(self.percent_label)
+        self.percent_bar = QProgressBar()
+        self.percent_bar.setRange(0, 100)
+
+        self.status_label = QLabel("Status: Unknown")
+        layout.addWidget(self.status_label)
+        self.health_label = QLabel("Health: Unknown")
+        layout.addWidget(self.health_label)
+
+        self.capacity_label = QLabel("Charge Rate: 0.00 MW")
+        layout.addWidget(self.capacity_label)
+        self.design_label = QLabel("Design Capacity: 0.0 MW")
+        layout.addWidget(self.design_label)
+
+    def update_data(self, battery):
+        if battery:
+            self.percent_label.setText(f"Battery: {battery.capacity}%")
+            self.percent_bar.setValue(battery.capacity)
+            self.status_label.setText(f"Status: {battery.status}")
+            self.health_label.setText(f"Health: {battery.health}")
+            self.capacity_label.setText(f"Charge Rate: {battery.charge_rate / 1_000_000:.2f} MW")
+            self.design_label.setText(f"Design Capacity: {battery.design_capacity / 1_000_000:.2f} MW")
+        else:
+            self.percent_label.setText("Battery: No battery")
+            self.percent_bar.setValue(0)
+            self.status_label.setText("Status: unknown")
+            self.status_label.setText("Health: unknown")
+            self.capacity_label.setText("Charge Rate: 0.00 MW")
+            self.capacity_label.setText("Design Capacity: 0.00 MW")
+    
 from PySide6.QtCore import QThread, Signal, Qt
 class CollectorThread(QThread):
 
