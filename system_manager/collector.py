@@ -219,7 +219,43 @@ def collect_system() -> dict:
     logged-in users.
     Stub: to be implemented.
     """
-    raise NotImplementedError
+    import os
+
+    with open("/proc/uptime") as f:
+        uptime, _ = map(float, f.read().split())
+    temps = {}
+    try:
+        thermal_dir = "/sys/class/thermal"
+        for zone in os.listdir(thermal_dir):
+            if zone.startswith("thermal_zone"):
+                zone_path = os.path.join(thermal_dir,zone)
+                try:
+                    with open(os.path.join(zone_path, "type")) as f:
+                        zone_type = f.read().strip()
+                    with open(os.path.join(zone_path, "temp")) as f:
+                        temp = int(f.read().strip()) / 1000.0
+                    temps[zone_type] = temp
+                except (FileNotFoundError, ValueError):
+                    continue
+    except FileNotFoundError:
+        pass
+
+    net = psutil.net_io_counters()
+    network = {
+        "bytes_sent": net.bytes_sent,
+        "bytes_recv": net.bytes_recv,
+        "packets_sent": net.packets_sent,
+        "packets_recv": net.bytes_recv
+    }
+
+    users = [u.name for u in psutil.users()]
+
+    return {
+        "uptime_seconds": uptime,
+        "temperatures": temps,
+        "network": network,
+        "users": users
+    }
 
 
 def build_snapshot() -> SystemSnapshot:
@@ -233,6 +269,7 @@ def build_snapshot() -> SystemSnapshot:
     memory = collect_memory()
     disks = collect_disks()
     battery = collect_battery()
+    system = collect_system()
 
     return SystemSnapshot(
         processes=processes,
@@ -241,6 +278,7 @@ def build_snapshot() -> SystemSnapshot:
         disks=disks,
         battery=battery,
         timestamp=time(),
+        system = system,
     )
 
 

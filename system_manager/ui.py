@@ -254,10 +254,16 @@ class MemoryModel(QAbstractTableModel):
 class SystemModel:
     """Uptime, temperatures, network I/O, logged-in users, services."""
     def __init__(self):
-        raise NotImplementedError
+        self._uptime = 0.0
+        self._temps = {}
+        self._network = {}
+        self._users= []
 
     def update_data(self, system_info: dict):
-        raise NotImplementedError
+        self._uptime = system_info.get("uptime_seconds", 0.0)
+        self._temps = system_info.get("temperatures", {})
+        self._network =  system_info.get("network", {})
+        self._users = system_info.get("users", [])
 
 
 # --- Main window ---
@@ -323,6 +329,12 @@ class MainWindow(QMainWindow):
         self.battery_model = BatteryModel()
         self.tabs.addTab(self.battery_tab, "Battery")
 
+        self.system_tab = QWidget()
+        self.system_layout = QVBoxLayout(self.system_tab)
+        self.system_widget = SystemWidget()
+        self.system_layout.addWidget(self.system_widget)
+        self.tabs.addTab(self.system_tab, "System")
+
         self.tabs.addTab(self.process_tab,"Processes")
         
         header = self.process_table.horizontalHeader()
@@ -350,9 +362,10 @@ class MainWindow(QMainWindow):
         self.battery_model.update_data(battery)
         if hasattr(self, 'battery_widget'):
             self.battery_widget.update_data(battery)
-
+        system = snapshot.system
+        self.system_widget.update_data(system)
         disks = snapshot.disks
-        print("DEBUG disks count:", len(disks))
+        
 
         # REMOVE old disk widgets (use takeAt to properly detach from layout)
         while self.disk_container.layout().count():
@@ -502,7 +515,52 @@ class BatteryWidget(QWidget):
             self.status_label.setText("Health: unknown")
             self.capacity_label.setText("Charge Rate: 0.00 MW")
             self.capacity_label.setText("Design Capacity: 0.00 MW")
-    
+
+class SystemWidget(QWidget):
+    def __init__(self, parent = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+
+        self.uptime_label = QLabel("Uptime: 0 hours")
+        layout.addWidget(self.uptime_label)
+
+        self.temp_group =  QGroupBox("Temperatures")
+        temp_layout = QVBoxLayout()
+        self.temp_bars= []
+        self.temp_labels = []
+        self.temp_group.setLayout(temp_layout)
+        layout.addWidget(self.temp_group)
+
+        self.net_label = QLabel("Network: 0 sent / 0 recv")
+        layout.addWidget(self.net_label)
+
+        self.users_label = QLabel("users: none")
+        layout.addWidget(self.users_label)
+
+    def update_data(self, system_info: dict):
+        uptime = system_info.get("uptime_seconds", 0.0)
+        hours = uptime / 3600
+        self.uptime_label.setText(f"Uptime: {hours:.1f} hours")
+
+        temps = system_info.get("temperatures", {})
+
+        while self.temp_group.layout().count():
+            item = self.temp_group.layout().takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        for zone, temp in temps.items():
+            label = QLabel(f"{zone}: {temp:.1f} degree(C)")
+            self.temp_group.layout().addWidget(label)
+
+        net = system_info.get("network", {})
+        sent = net.get("bytes_sent", 0) / (1024 ** 3)
+        recv = net.get("bytes_recv", 0) / (1024 ** 3)
+        self.net_label.setText(f"Network: {sent:.2f} GB sent / {recv:.2f} GB recv")
+
+        users = system_info.get("users", [])
+        self.users_label.setText(f"Users: {', '.join(users) if users else 'none'}")
+
 from PySide6.QtCore import QThread, Signal, Qt
 class CollectorThread(QThread):
 

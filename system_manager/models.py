@@ -94,3 +94,4 @@ class SystemSnapshot:
     disks: list[DiskInfo]
     battery: Optional[BatteryInfo]
     timestamp: float
+    system: dict
