@@ -136,7 +136,11 @@ def collect_battery() -> Optional[BatteryInfo]:
         with open(os.path.join(bat_dir, "energy_full_design")) as f:
             design_capacity = int(f.read().strip())
     except (FileNotFoundError, ValueError):
-        pass
+        try:
+            with open(os.path.join(bat_dir, "charge_full_design")) as f:
+                design_capacity = int(f.read().strip())
+        except (FileNotFoundError, ValueError):
+            pass
 
     try:
         with open(os.path.join(bat_dir, "voltage_now")) as f:
