@@ -24,7 +24,7 @@ class ProcessTableModel(QAbstractTableModel):
         return len(self._rows)
     
     def columnCount(self, parent = None):
-        return 7
+        return 6
     
     def headerData(self, section, orientation, role = Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
@@ -40,8 +40,6 @@ class ProcessTableModel(QAbstractTableModel):
                 return "Description"
             elif section == 5:
                 return "Safe?"
-            elif section == 6:
-                return "Action"
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -63,9 +61,9 @@ class ProcessTableModel(QAbstractTableModel):
         elif col == 4:
             return self._rows[row][col]
         elif col == 5:
-            return self._rows[row][col]
-        elif col == 6:
-            return self._rows[row][col]
+            return "Yes" if self._rows[row][col] else "No"
+        return self._rows[row][col]
+        
         
     def update_data(self, processes, explanations):
         self.beginResetModel()
@@ -74,7 +72,7 @@ class ProcessTableModel(QAbstractTableModel):
         for p, ex in zip(processes, explanations):
             mem_pct = (p.memory_rss / 8_000_000_000) * 100
             row  = (p.pid, p.name, p.cpu_percent or 0.0, 
-                    mem_pct, ex.description, ex.safe_to_kill, "End Task")
+                    mem_pct, ex.description, ex.safe_to_kill)
             new_rows.append(row)
 
 
@@ -268,7 +266,7 @@ class SystemModel:
 
 # --- Main window ---
 from PySide6.QtWidgets import(
-    QApplication, QMainWindow, QTabWidget, QTableView, QVBoxLayout, QWidget, QMessageBox, QLabel, QProgressBar, QGroupBox, QHBoxLayout, QScrollArea
+    QApplication, QMainWindow, QTabWidget, QTreeView, QVBoxLayout, QWidget, QMessageBox, QLabel, QProgressBar, QGroupBox, QHBoxLayout, QScrollArea, QAbstractItemView
 )
 
 class MainWindow(QMainWindow):
@@ -294,10 +292,14 @@ class MainWindow(QMainWindow):
         self.process_tab = QWidget()
         self.process_layout = QVBoxLayout(self.process_tab)
 
-        self.process_table = QTableView()
+        
+        self.process_table = QTreeView()
+        self.process_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.process_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.process_table.setAlternatingRowColors(True)
         self.process_layout.addWidget(self.process_table)
 
-        self.process_model = ProcessTableModel()
+        self.process_model = ProcessTreeModel()
         self.process_table.setModel(self.process_model)
 
         self.cpu_tab = QWidget()
@@ -337,13 +339,18 @@ class MainWindow(QMainWindow):
 
         self.tabs.addTab(self.process_tab,"Processes")
         
-        header = self.process_table.horizontalHeader()
+        header = self.process_table.header()
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
 
-        self.end_task_delegate = EndTaskDelegate()
-        self.process_table.setItemDelegateForColumn(6, self.end_task_delegate)
-        self.end_task_delegate.clicked.connect(self.end_task)
+        self.end_task_btn = QPushButton("End Task")
+        self.end_task_btn.setEnabled(False)
+        self.process_layout.addWidget(self.end_task_btn)
+        self.end_task_btn.clicked.connect(self.end_task)
+
+        self.process_table.selectionModel().selectionChanged.connect(
+            lambda: self.end_task_btn.setEnabled(bool(self.process_table.selectionModel().selectedRows()))
+        )
         
         self.collector = CollectorThread()
         self.collector.snapshotReady.connect(self.update_all_models)
@@ -383,17 +390,54 @@ class MainWindow(QMainWindow):
             self.disk_container.layout().addWidget(w)
 
     def end_task(self, pid: int):
+        from PySide6.QtWidgets import QMessageBox
         import psutil
-        try:
-            proc = psutil.Process(pid)
-            proc.terminate()
 
+        selected = self.process_table.selectionModel().selectedRows()
+        if not selected:
+            return
+        index = selected[0]
+        node = index.internalPointer()
+        pids = self.process_model.get_pids_for_node(node)
+
+        if not pids:
+            QMessageBox.warning(self, "Error", "No process to terminate.")
+            return
+
+        is_group = node.data.get("is_group", False)
+        unsafe = False
+
+        if is_group:
+            for child in node.children:
+                if not child.data.get("safe_to_kill", False):
+                    unsafe = True
+                    break
+
+        else:
+            unsafe = not node.data.get("safe_to_kill", False)
+
+        if unsafe:
+            count = len(pids)
+            reply = QMessageBox.warning(
+                self,
+                "Warning",
+                f"Closing process {count} process(es) may harm your system. Are you sure you want to continue?",
+                QMessageBox.Ok | QMessageBox.Cancel,
+                QMessageBox.Cancel
+            )
+            if reply == QMessageBox.Cancel:
+                return            
+        for pid in pids:
             try:
-                proc.wait(timeout=3)
-            except psutil.TimeoutExpired:
-                proc.kill()
-        except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
-            QMessageBox.warning(self, "Error", f"Could not terminate process {pid}: {e}")
+                proc = psutil.Process(pid)
+                proc.terminate()
+
+                try:
+                    proc.wait(timeout=3)
+                except psutil.TimeoutExpired:
+                    proc.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
     def closeEvent(self,event):
         self._closing = True
         try:
@@ -408,6 +452,148 @@ class MainWindow(QMainWindow):
             self.collector.wait()
         event.accept()
 
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt
+
+class ProcessTreeNode:
+    def __init__(self, data, parent = None):
+        self.data = data
+        self.parent = parent
+        self.children = []
+
+class ProcessTreeModel(QAbstractItemModel):
+    def __init__(self):
+        super().__init__()
+        self._root_nodes = []
+
+    def update_data(self, processes, explanations):
+        self.beginResetModel()
+
+        groups = {}
+        for p, ex in zip(processes, explanations):
+            name = p.name or "unknown"
+            if name not in groups:
+                groups[name] = []
+            groups[name].append((p, ex))
+
+        self._root_nodes = []
+        for name in sorted(groups.keys()):
+            items = groups[name]
+            total_cpu = sum(p.cpu_percent or 0 for p, _ in items)
+            total_mem = sum(p.memory_rss for p, _ in items)
+            any_safe = all(ex.safe_to_kill for _, ex in items)
+
+            group_node = ProcessTreeNode({
+                "name":name,
+                "pid": None,
+                "cpu_percent": total_cpu,
+                "memory_rss": total_mem,
+                "description": f"{len(items)} instances",
+                "safe_to_kill": any_safe,
+                "is_group": True,
+            })
+
+            for proc, ex in items:
+                child = ProcessTreeNode({
+                    "name": proc.name or "unknown",
+                    "pid": proc.pid,
+                    "cpu_percent": proc.cpu_percent or 0.0,
+                    "memory_rss": proc.memory_rss,
+                    "description": ex.description,
+                    "safe_to_kill": ex.safe_to_kill,
+                    "is_group": False,
+                }, parent = group_node)
+                group_node.children.append(child)
+
+            self._root_nodes.append(group_node)
+
+        self.endResetModel()
+
+    def index(self, row, column, parent=QModelIndex()):
+        if not self.hasIndex(row, column, parent):
+            return QModelIndex()
+
+        if not parent.isValid():
+            node = self._root_nodes[row]
+        else:
+            parent_node = parent.internalPointer()
+            node = parent_node.children[row]
+
+        return self.createIndex(row, column, node)
+
+    def parent(self, index):
+        if not index.isValid():
+            return QModelIndex()
+
+        node = index.internalPointer()
+        parent_node = node.parent
+
+        if parent_node is None:
+            return QModelIndex()
+
+        grandparent = parent_node.parent
+        if grandparent is None:
+            return QModelIndex()
+
+        row = grandparent.children.index(parent_node)
+        return self.createIndex(row, 0, parent_node)
+
+    def rowCount(self, parent = QModelIndex()):
+        if not parent.isValid():
+            return len(self._root_nodes)
+        node = parent.internalPointer()
+        return len(node.children)
+
+    def columnCount(self, parent = QModelIndex()):
+        return 6
+
+    def data(self,index, role = Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        node = index.internalPointer()
+        col = index.column()
+
+        if role == Qt.DisplayRole:
+            if col == 0:
+                return node.data.get("name", "Unknown")
+            elif col == 1:
+                pid = node.data.get("pid")
+                return str(pid) if pid else ""
+            elif col == 2:
+                return f"{node.data.get('cpu_percent', 0):.1f}"
+            elif col == 3:
+                mem = node.data.get("memory_ress", 0)
+                return f"{mem / (1024 * 1024):.1f} MB"
+            elif col == 4:
+                return node.data.get("description", "")
+            elif col == 5:
+                safe = node.data.get("safe_to_kill", False)
+                return "Yes" if safe else "No"
+        return None
+
+    def headerData(self, section, orientation, role = Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            headers = ["Name", "PID", "CPU%", "Mem%", "Description", "Safe?"]
+            if 0 <= section < len(headers):
+                return headers[section]
+            return None
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.NoItemFlags
+        return Qt.ItemIsEnabled | Qt.ItemIsSelectable
+
+    def get_pids_for_node(self, node):
+        if not node.data.get("is_group", False):
+            pid = node.data.get("pid")
+            return [pid] if pid else []
+        pids = []
+        for child in node.children:
+            pid = child.data.get("pid")
+            if pid:
+                pids.append(pid)
+
+        return pids
+    
 class  CpuSpeedometerWidget(QWidget):
     """----Design for CPU and per-core progrees bars(speedometer style)"""
     def __init__(self, parent = None):
