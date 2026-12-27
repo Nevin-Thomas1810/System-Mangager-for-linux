@@ -341,6 +341,9 @@ class MainWindow(QMainWindow):
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
 
+        self.end_task_delegate = EndTaskDelegate()
+        self.process_table.setItemDelegateForColumn(6, self.end_task_delegate)
+        self.end_task_delegate.clicked.connect(self.end_task)
         
         self.collector = CollectorThread()
         self.collector.snapshotReady.connect(self.update_all_models)
@@ -379,6 +382,18 @@ class MainWindow(QMainWindow):
             w.update_data(d.percent, d.total / (1024**3), (d.free) / (1024**3))
             self.disk_container.layout().addWidget(w)
 
+    def end_task(self, pid: int):
+        import psutil
+        try:
+            proc = psutil.Process(pid)
+            proc.terminate()
+
+            try:
+                proc.wait(timeout=3)
+            except psutil.TimeoutExpired:
+                proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
+            QMessageBox.warning(self, "Error", f"Could not terminate process {pid}: {e}")
     def closeEvent(self,event):
         self._closing = True
         try:
@@ -405,6 +420,9 @@ class  CpuSpeedometerWidget(QWidget):
         self._overall_bar.setRange(0,100)
         layout.addWidget(self._overall_bar)
 
+        self.sparkline = SparklineWidget(color="#0078d4")
+        layout.addWidget(self.sparkline)
+
         self.core_group = QGroupBox("Per-Core Usage")
         core_layout = QVBoxLayout()
         self.core_bars= []
@@ -421,6 +439,7 @@ class  CpuSpeedometerWidget(QWidget):
     def update_data(self, overall: float, per_core: list[float]):
         self._overall_label.setText(f"Overall CPU: {overall:.1f}%")
         self._overall_bar.setValue(int(overall))
+        self.sparkline.add_sample(overall)
         for i, bar in enumerate(self.core_bars):
             if i < len(per_core):
                 bar.setValue(int(per_core[i]))
@@ -439,6 +458,9 @@ class MemSpeedometerWidget(QWidget):
         self.ram_bar.setRange(0,100)
         layout.addWidget(self.ram_bar)
 
+        self.ram_sparkline = SparklineWidget(color="#23a745")
+        layout.addWidget(self.ram_sparkline)
+
         self.swap_label = QLabel("Swap: 0%")
         layout.addWidget(self.swap_label)
         self.swap_bar = QProgressBar()
@@ -448,6 +470,7 @@ class MemSpeedometerWidget(QWidget):
     def update_data(self, ram_pct: float, swap_pct: float):
         self.ram_label.setText(f"RAM: {ram_pct:.1f}%")
         self.ram_bar.setValue(int(ram_pct))
+        self.ram_sparkline.add_sample(ram_pct)
         self.swap_label.setText(f"Swap: {swap_pct:.1f}%")
         self.swap_bar.setValue(int(swap_pct))
 
@@ -560,8 +583,77 @@ class SystemWidget(QWidget):
 
         users = system_info.get("users", [])
         self.users_label.setText(f"Users: {', '.join(users) if users else 'none'}")
+from PySide6.QtCore import QThread, Signal, Qt, QRectF
+from PySide6.QtGui import QPainter, QColor, QPen, QFont
 
-from PySide6.QtCore import QThread, Signal, Qt
+class SparklineWidget(QWidget):
+    def __init__(self, max_samples = 60, color = "#0078d4", parent = None):
+        super().__init__(parent)
+        self.max_samples = max_samples
+        self.color = color
+        self.samples = []
+        self.setMinimumHeight(80)
+
+    def add_sample(self, value):
+        self.samples.append(value)
+        if len(self.samples) > self.max_samples:
+            self.samples.pop(0)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        w, h = self.width(), self.height()
+        margin = 4
+        plot_w = w - 2 * margin
+        plot_h = h - 2 * margin
+
+        painter.fillRect(0, 0, w, h, QColor("#312f2f"))
+
+        if len(self.samples) < 2:
+            painter.end()
+            return
+
+        pen = QPen(QColor(self.color), 2)
+        painter.setPen(pen)
+
+        for i in range(len(self.samples) - 1):
+            x1 = margin + (i / (self.max_samples - 1)) * plot_w
+            x2 = margin + ((i + 1) / (self.max_samples - 1)) * plot_w
+            y1 = margin + plot_h - (self.samples[i] / 100.0) * plot_h
+            y2 = margin + plot_h - (self.samples[i + 1] / 100.0) * plot_h
+            painter.drawLine(int(x1), int(y1), int(x2), int(y2))
+
+        painter.end()
+
+from PySide6.QtWidgets import QStyledItemDelegate, QPushButton, QStyleOptionViewItem, QStyle
+from PySide6.QtCore import Qt, Signal, QModelIndex, QEvent
+
+class EndTaskDelegate(QStyledItemDelegate):
+    clicked = Signal(int)
+
+    def __init__(self, parent = None):
+        super().__init__(parent)
+
+    def paint(self, painter, option, index):
+        if index.column() == 6:
+            safe = index.model().index(index.row(), 5).data()
+            button = QPushButton("End Task")
+        button.setEnabled(safe is True)
+        button_rect = option.rect.adjusted(4, 4, -4, -4)
+        button.setGeometry(button_rect)
+        button.render(painter, button_rect.topLeft())
+        
+        super().paint(painter, option, index)
+
+    def editorEvent(self, event, model, option, index):
+        if event.type() == QEvent.MouseButtonRelease and index.column() == 6:
+            pid = model.index(index.row(), 0).data()
+            self.clicked.emit(pid)
+            return True
+        return super().editorEvent(event, model, option, index)
+
 class CollectorThread(QThread):
 
     snapshotReady = Signal(object, list)
