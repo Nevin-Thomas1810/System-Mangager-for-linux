@@ -51,4 +51,4 @@ Early — version 0.1.0. Disks tab and a few bits are still being polished. Feed
 
 ## License
 
-No license file yet — treat as all rights reserved for now.
+MIT — see [LICENSE](LICENSE).
