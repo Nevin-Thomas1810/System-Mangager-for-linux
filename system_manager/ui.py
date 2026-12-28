@@ -360,8 +360,25 @@ class MainWindow(QMainWindow):
         """Slot connected to CollectorThread.snapshotReady."""
         if self._closing:
             return
+        selected_path, expanded_paths = self._capture_tree_state()
+
         self.process_model.update_data(snapshot.processes, explanations)
 
+        from PySide6.QtCore import QModelIndex, QItemSelectionModel
+        for path in expanded_paths:
+            idx = self._path_to_index(path)
+            if idx.isValid():
+                self.process_table.expand(idx)
+
+        if selected_path:
+            idx = self._path_to_index(selected_path)
+            if idx.isValid():
+                self.process_table.selectionModel().select(
+                    idx,
+                    QItemSelectionModel.SelectionFlag.Select
+                    | QItemSelectionModel.SelectionFlag.Rows
+                )
+        
         cpu = snapshot.cpu
         self.cpu_widget.update_data(cpu.overall_percent, cpu.per_core)
 
@@ -389,6 +406,38 @@ class MainWindow(QMainWindow):
             w.update_data(d.percent, d.total / (1024**3), (d.free) / (1024**3))
             self.disk_container.layout().addWidget(w)
 
+    def _index_to_path(self, index):
+        path = []
+        while index.isValid():
+            path.append((index.row(), index.column()))
+            index = index.parent()
+        return tuple(reversed(path))
+
+    def _path_to_index(self, path):
+        parent = QModelIndex()
+        idx = QModelIndex()
+        for row, col in path:
+            idx = self.process_model.index(row, col, parent)
+            if not idx.isValid():
+                return QModelIndex()
+            parent = idx
+        return idx
+
+    def _capture_tree_state(self):
+        sel = self.process_table.selectionModel().selectedRows()
+        selected = self._index_to_path(sel[0]) if sel else None
+
+        expanded = []
+        def walk(parent_idx):
+            for row in range(self.process_model.rowCount(parent_idx)):
+                idx = self.process_model.index(row, 0, parent_idx)
+                if self.process_table.isExpanded(idx):
+                    expanded.append(self._index_to_path(idx))
+                    walk(idx)
+        walk(QModelIndex())
+        return selected, expanded
+    
+    
     def end_task(self, pid: int):
         from PySide6.QtWidgets import QMessageBox
         import psutil
@@ -561,7 +610,7 @@ class ProcessTreeModel(QAbstractItemModel):
             elif col == 2:
                 return f"{node.data.get('cpu_percent', 0):.1f}"
             elif col == 3:
-                mem = node.data.get("memory_ress", 0)
+                mem = node.data.get("memory_rss", 0)
                 return f"{mem / (1024 * 1024):.1f} MB"
             elif col == 4:
                 return node.data.get("description", "")
@@ -701,8 +750,7 @@ class BatteryWidget(QWidget):
 
         self.status_label = QLabel("Status: Unknown")
         layout.addWidget(self.status_label)
-        self.health_label = QLabel("Health: Unknown")
-        layout.addWidget(self.health_label)
+        
 
         self.capacity_label = QLabel("Charge Rate: 0.00 MW")
         layout.addWidget(self.capacity_label)
@@ -714,14 +762,12 @@ class BatteryWidget(QWidget):
             self.percent_label.setText(f"Battery: {battery.capacity}%")
             self.percent_bar.setValue(battery.capacity)
             self.status_label.setText(f"Status: {battery.status}")
-            self.health_label.setText(f"Health: {battery.health}")
             self.capacity_label.setText(f"Charge Rate: {battery.charge_rate / 1_000_000:.2f} MW")
             self.design_label.setText(f"Design Capacity: {battery.design_capacity / 1_000_000:.2f} MW")
         else:
             self.percent_label.setText("Battery: No battery")
             self.percent_bar.setValue(0)
             self.status_label.setText("Status: unknown")
-            self.status_label.setText("Health: unknown")
             self.capacity_label.setText("Charge Rate: 0.00 MW")
             self.capacity_label.setText("Design Capacity: 0.00 MW")
 

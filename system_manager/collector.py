@@ -16,49 +16,59 @@ def collect_processes() -> list[ProcessInfo]:
     cpu_percent (needs two samples), memory, threads, and children.
     Stub: to be implemented.
     """
+    if not hasattr(collect_processes, "_proc_objects"):
+        collect_processes._proc_objects = {}
+    proc_objects = collect_processes._proc_objects
+
     processes = []
 
       # Iterate over all PID entries that psutil can see
-    for proc in psutil.process_iter(attrs=[
-          'pid', 'ppid', 'name', 'username', 'status',
-          'cpu_percent', 'memory_info', 'num_threads'
-      ]):
-          try:
-              # Read each field; some may raise AccessDenied/NoSuchProcess
-              pid = proc.pid
-              ppid = proc.ppid()
-              name = proc.name()
-              username = proc.username()
-              status = proc.status()
-              exe = proc.exe()  # may raise
-              cmdline = proc.cmdline()  # may raise
-              cwd = proc.cwd()  # may raise
-              memory_rss = proc.memory_info().rss  # bytes
-              num_threads = proc.num_threads()
-              create_time = proc.create_time()
+    for proc in psutil.process_iter(attrs=['pid', 'name', 'username', 'status', 'memory_info', 'num_threads']):
+        pid = proc.pid
+        try:
+            if pid not in proc_objects:
+                proc_objects[pid] = psutil.Process(pid)
+              
+            proc_obj = proc_objects[pid]
 
-              # Build the dataclass object
-              p = ProcessInfo(
-                  pid=pid, ppid=ppid, name=name, exe=exe,
-                  cmdline=cmdline, cwd=cwd, username=username,
-                  status=status, cpu_percent=0.0,  # first call gives 0.0
-                  memory_rss=memory_rss, memory_vms=0,  # vms needs extra work
-                  num_threads=num_threads, create_time=create_time,
-                  open_files=[], connections=[], children=[]
-              )
-              processes.append(p)
+            cpu_percent = proc_obj.cpu_percent(None)
 
-          except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-              # Skip processes we can't read
-              continue
+            ppid = proc.ppid()
+            name = proc.name()
+            username = proc.username()
+            status = proc.status()
+            exe = proc.exe()
+            cmdline = proc.cmdline()
+            cwd = proc.cwd()
+            memory_rss = proc.memory_info().rss
+            num_threads = proc.num_threads()
+            create_time = proc.create_time()
+            
+              
+            p = ProcessInfo(
+                pid=pid, ppid=ppid, name=name, exe=exe,
+                cmdline=cmdline, cwd=cwd, username=username,
+                status=status, cpu_percent= cpu_percent,  # first call gives 0.0
+                memory_rss=memory_rss, memory_vms=0,  # vms needs extra work
+                num_threads=num_threads, create_time=create_time,
+                open_files=[], connections=[], children=[]
+            )
+            processes.append(p)
+          
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            # Skip processes we can't read
+            continue
 
-      # ---- children mapping (do this after the first pass) ----
-      # Build a pid → children list map
+    current_pids = {p.pid for p in processes}
+    for pid in list(proc_objects.keys()):
+        if pid not in current_pids:
+            del proc_objects[pid]
+
     pid_to_children = {p.pid: [] for p in processes}
     for p in processes:
           if p.ppid in pid_to_children:
               pid_to_children[p.ppid].append(p.pid)
-      # Assign children to each ProcessInfo
+
     for p in processes:
           p.children = pid_to_children.get(p.pid, [])
 
