@@ -1,16 +1,15 @@
 # System Manager for Linux
 
-A desktop system monitor I built for Linux — think Task Manager but with a few extra things. Shows running processes (with a plain-English description of what each one does and whether it's safe to kill), CPU/memory graphs, disk usage, battery info, and general system details.
-
-Built with PySide6 and psutil.
+A desktop system monitor I built for Linux. I used psutil and PySide6 for ts. 
+-**NOTE**:- debian based system only and has only been tested on Ubuntu.
 
 ## What it does
 
-- **Processes tab** — list of running processes, grouped, with an "End Task" button. Each process gets a description and a safe-to-kill flag so you don't accidentally terminate something important.
-- **CPU & Memory** — live graphs of CPU and RAM usage.
-- **Disks** — partition usage.
-- **Battery** — charge level, status, health, design vs current capacity.
-- **System** — general system info.
+- **Processes tab** — This tab shows you running processes and also shows you which processes are safe to kill or not. Unsafe processes are killable but you it will give a warning message as the process maybe related to system.
+- **CPU & Memory** — These 2 tabs shows cpu and memory usage in the pc.
+- **Disks** — This tab shows you the different paritions and how much space is left.
+- **Battery** — This tab shows you the battery level, charge rate and design capcity
+- **System** — This tab shows you the the uptime, temperatures, network sent and recv and also users.
 
 ## Install
 
@@ -20,7 +19,7 @@ Download the `.deb` from the [Releases](https://github.com/Nevin-Thomas1810/Syst
 sudo apt install ./system-manager_0.1.0.deb
 ```
 
-Dependencies (`python3`, `psutil`, PySide6) are pulled in automatically by apt. After install, launch it from your app menu (search "System Manager") or run `system-manager` in a terminal.
+Dependencies (`python3`, `psutil`, PySide6) are automatically installed. After install, launch it from your app menu (search "System Manager") or run `system-manager` in a terminal.
 
 To uninstall:
 
@@ -41,13 +40,9 @@ python3 main.py
 
 ## Requirements
 
-- Linux (tested on Ubuntu/Debian)
+- Linux
 - Python 3.10+
 - PySide6, psutil
-
-## Status
-
-Early — version 0.1.0. Disks tab and a few bits are still being polished. Feedback and PRs welcome.
 
 ## License
 
