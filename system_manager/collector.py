@@ -1,28 +1,14 @@
-"""Collect system data.
-
-Each function here returns raw facts (mostly dicts or model objects).
-They are called by the UI loop; nothing is displayed here.
-"""
-
 from typing import Optional
 from .models import BatteryInfo, CpuInfo, DiskInfo, MemoryInfo, ProcessInfo, SystemSnapshot
 import psutil
 
 def collect_processes() -> list[ProcessInfo]:
-    """Return ProcessInfo for every process on the system.
 
-    Use psutil.process_iter() plus /proc/<pid>/cmdline, /proc/<pid>/cwd,
-    /proc/<pid>/fd (open files), /proc/<pid>/status. Record ppid, username,
-    cpu_percent (needs two samples), memory, threads, and children.
-    Stub: to be implemented.
-    """
     if not hasattr(collect_processes, "_proc_objects"):
         collect_processes._proc_objects = {}
     proc_objects = collect_processes._proc_objects
 
     processes = []
-
-      # Iterate over all PID entries that psutil can see
     for proc in psutil.process_iter(attrs=['pid', 'name', 'username', 'status', 'memory_info', 'num_threads']):
         pid = proc.pid
         try:
@@ -48,15 +34,14 @@ def collect_processes() -> list[ProcessInfo]:
             p = ProcessInfo(
                 pid=pid, ppid=ppid, name=name, exe=exe,
                 cmdline=cmdline, cwd=cwd, username=username,
-                status=status, cpu_percent= cpu_percent,  # first call gives 0.0
-                memory_rss=memory_rss, memory_vms=0,  # vms needs extra work
+                status=status, cpu_percent= cpu_percent, 
+                memory_rss=memory_rss, memory_vms=0,
                 num_threads=num_threads, create_time=create_time,
                 open_files=[], connections=[], children=[]
             )
             processes.append(p)
           
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            # Skip processes we can't read
             continue
 
     current_pids = {p.pid for p in processes}
@@ -75,11 +60,6 @@ def collect_processes() -> list[ProcessInfo]:
     return processes
 
 def collect_disks() -> list[DiskInfo]:
-    """Return one DiskInfo per partition.
-
-    Use psutil.disk_partitions() and psutil.disk_usage(), or parse /proc/mounts.
-    Stub: to be implemented.
-    """
     disks = []
     for p in psutil.disk_partitions():
         try:
@@ -170,10 +150,8 @@ def collect_battery() -> Optional[BatteryInfo]:
     except (FileNotFoundError, ValueError):
         pass
 
-    # Use capacity file as primary; calculate only as fallback when capacity file is 0
     if current_capacity is not None and design_capacity and design_capacity > 0:
         calculated = int((current_capacity / design_capacity) * 100)
-        # Only use calculated value if file-based capacity wasn't available
         if capacity == 0:
             capacity = calculated
 
@@ -190,11 +168,6 @@ def collect_battery() -> Optional[BatteryInfo]:
         
 
 def collect_cpu() -> CpuInfo:
-    """Return aggregate CPU info: overall percent, per-core percents, load avg,
-    uptime. psutil.cpu_percent(interval=None, percpu=True) gives percents;
-    /proc/loadavg and /proc/uptime give load and uptime.
-    Stub: to be implemented.
-    """
     overall = psutil.cpu_percent(interval=None)
     per_core = psutil.cpu_percent(interval=None, percpu=True)
 
@@ -210,9 +183,6 @@ def collect_cpu() -> CpuInfo:
     )
 
 def collect_memory() -> MemoryInfo:
-    """Return MemoryInfo from psutil.virtual_memory() and swap stats.
-    Stub: to be implemented.
-    """
     vm = psutil.virtual_memory()
     swap = psutil.swap_memory()
     return MemoryInfo(
@@ -224,11 +194,6 @@ def collect_memory() -> MemoryInfo:
 
 
 def collect_system() -> dict:
-    """Other system facts: uptime, temperatures (/sys/class/thermal),
-    network counters (psutil.net_io_counters), service list (systemctl),
-    logged-in users.
-    Stub: to be implemented.
-    """
     import os
 
     with open("/proc/uptime") as f:
@@ -269,7 +234,6 @@ def collect_system() -> dict:
 
 
 def build_snapshot() -> SystemSnapshot:
-    """Call all collect_* functions and assemble a SystemSnapshot."""
     from .models import CpuInfo, MemoryInfo, DiskInfo, BatteryInfo
     from .collector import collect_processes, collect_battery
     from time import time

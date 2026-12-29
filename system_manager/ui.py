@@ -2,20 +2,7 @@ from typing import Optional
 from .models import SystemSnapshot
 from PySide6.QtCore import QAbstractTableModel, Qt
 
-# --- Models for Qt views (stubs) ---
-
 class ProcessTableModel(QAbstractTableModel):
-    """QAbstractTableModel for the process table.
-
-    Columns:
-      0: PID (int)
-      1: Name (str)
-      2: CPU % (float)
-      3: Memory % (float)  -- RSS / total RAM
-      4: Description (str) -- from explain.py
-      5: Safe to kill? (bool) -- from explain.py
-      6: Action (QPushButton "End Task" via a delegate) -- only enabled if safe
-    """
     def __init__(self):
         super().__init__()
         self._rows = []
@@ -71,8 +58,7 @@ class ProcessTableModel(QAbstractTableModel):
         new_rows = []
         for p, ex in zip(processes, explanations):
             mem_pct = (p.memory_rss / 8_000_000_000) * 100
-            row  = (p.pid, p.name, p.cpu_percent or 0.0, 
-                    mem_pct, ex.description, ex.safe_to_kill)
+            row  = (p.pid, p.name, p.cpu_percent or 0.0, mem_pct, ex.description, ex.safe_to_kill)
             new_rows.append(row)
 
 
@@ -83,10 +69,7 @@ class ProcessTableModel(QAbstractTableModel):
 
 
 class DiskListModel(QAbstractTableModel):
-    """QAbstractListModel or QAbstractTableModel for disk partitions.
-
-    Columns: Device, Mountpoint, FS Type, Used %, Used/Total (bar), Free.
-    """
+     
     def __init__(self):
         super().__init__()
         self._disks = []
@@ -128,9 +111,7 @@ class DiskListModel(QAbstractTableModel):
         return None
     
 class BatteryModel(QAbstractTableModel):
-    """Simple data holder for battery widget: capacity %, status, health,
-    design vs current capacity bars, voltage, charge rate.
-    """
+   
     def __init__(self):
         super().__init__()
         self._battery = None
@@ -181,7 +162,7 @@ class BatteryModel(QAbstractTableModel):
         return None
 
 class CpuModel(QAbstractTableModel):
-    """Per-core usage + load avg + optional history."""
+    
     def __init__(self):
         super().__init__()
         self._overall = 0.0
@@ -216,7 +197,7 @@ class CpuModel(QAbstractTableModel):
         return None
 
 class MemoryModel(QAbstractTableModel):
-    """RAM + swap bars + percentages."""
+
     def __init__(self):
         super().__init__()
         self._ram_pct = 0.0
@@ -250,7 +231,7 @@ class MemoryModel(QAbstractTableModel):
         return None
 
 class SystemModel:
-    """Uptime, temperatures, network I/O, logged-in users, services."""
+    
     def __init__(self):
         self._uptime = 0.0
         self._temps = {}
@@ -263,23 +244,10 @@ class SystemModel:
         self._network =  system_info.get("network", {})
         self._users = system_info.get("users", [])
 
-
-# --- Main window ---
-from PySide6.QtWidgets import(
-    QApplication, QMainWindow, QTabWidget, QTreeView, QVBoxLayout, QWidget, QMessageBox, QLabel, QProgressBar, QGroupBox, QHBoxLayout, QScrollArea, QAbstractItemView
-)
+from PySide6.QtWidgets import(QApplication, QMainWindow, QTabWidget, QTreeView, QVBoxLayout, QWidget, QMessageBox, QLabel, QProgressBar, QGroupBox, QHBoxLayout, QScrollArea, QAbstractItemView)
 
 class MainWindow(QMainWindow):
-    """QMainWindow with QTabWidget holding all tabs.
-
-    Tabs:
-      0: Processes (ProcessTableView + ProcessTableModel)
-      1: CPU (CpuWidget + CpuModel)
-      2: Memory (MemoryWidget + MemoryModel)
-      3: Disks (DiskView + DiskListModel)
-      4: Battery (BatteryWidget + BatteryModel)
-      5: System (SystemWidget + SystemModel)
-    """
+   
     def __init__(self):
         super().__init__()
         self._closing = False
@@ -357,7 +325,6 @@ class MainWindow(QMainWindow):
         self.collector.start()
 
     def update_all_models(self, snapshot, explanations):
-        """Slot connected to CollectorThread.snapshotReady."""
         if self._closing:
             return
         selected_path, expanded_paths = self._capture_tree_state()
@@ -394,13 +361,13 @@ class MainWindow(QMainWindow):
         disks = snapshot.disks
         
 
-        # REMOVE old disk widgets (use takeAt to properly detach from layout)
+        
         while self.disk_container.layout().count():
             item = self.disk_container.layout().takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
-        # ADD new disk widgets
+        
         for d in disks:
             w = DiskContainerWidget(d)
             w.update_data(d.percent, d.total / (1024**3), (d.free) / (1024**3))
@@ -644,7 +611,7 @@ class ProcessTreeModel(QAbstractItemModel):
         return pids
     
 class  CpuSpeedometerWidget(QWidget):
-    """----Design for CPU and per-core progrees bars(speedometer style)"""
+    
     def __init__(self, parent = None):
         super().__init__()
         layout = QVBoxLayout(self)
@@ -682,7 +649,7 @@ class  CpuSpeedometerWidget(QWidget):
                 bar.setVisible(False)
 
 class MemSpeedometerWidget(QWidget):
-    """A tab showing RAM and swap usage  as progress bars."""
+    
     def __init__(self, parent = None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -710,7 +677,7 @@ class MemSpeedometerWidget(QWidget):
         self.swap_bar.setValue(int(swap_pct))
 
 class DiskContainerWidget(QWidget):
-    """One container widget per dsik showing used/free space."""
+    
     def __init__(self, disk: object, parent = None):
         super().__init__(parent)
         self._disks = disk
@@ -905,10 +872,9 @@ class CollectorThread(QThread):
         self._running = False
         self.wait()
 
-# --- Entry point called from main.py ---
 
 def run_app():
-    """Create QApplication, MainWindow, start CollectorThread, exec()."""
+    
     app = QApplication([])
     window = MainWindow()
     window.show()
